@@ -1,0 +1,66 @@
+name: Build APK dari ZIP
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['*.zip']
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ekstrak ZIP
+        run: |
+          shopt -s nullglob
+          zips=(*.zip)
+          if [ ${#zips[@]} -ne 1 ]; then echo "::error::Harus ada tepat 1 file zip, ditemukan ${#zips[@]}"; exit 1; fi
+          unzip -q "${zips[0]}" -d /tmp/src
+          PKG=$(find /tmp/src -name package.json -not -path '*/node_modules/*' | awk '{print length, $0}' | sort -n | head -1 | cut -d' ' -f2-)
+          if [ -z "$PKG" ]; then echo "::error::package.json tidak ada di dalam zip"; exit 1; fi
+          echo "APP=$(dirname "$PKG")" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - name: Build web dan siapkan Android
+        run: |
+          cd "$APP"
+          npm install
+          grep -q "com.minilord.game" capacitor.config.ts || { echo "::error::ZIP bukan MiniLord com.minilord.game"; exit 1; }
+          npm run build
+          rm -rf android
+          npx cap add android
+          npx cap sync android
+          sed -i 's/<activity/<activity android:screenOrientation="sensorLandscape"/' android/app/src/main/AndroidManifest.xml
+          sed -i "s/versionCode 1$/versionCode ${{ github.run_number }}/; s/versionName \"1.0\"/versionName \"0.1.0\"/" android/app/build.gradle
+      - name: Build APK
+        env:
+          KS: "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"
+          KS_PASS: "b9c000fe2b1d136a7ffaa5711201730a"
+          ALIAS: "shelter"
+          KEY_PASS: "b9c000fe2b1d136a7ffaa5711201730a"
+        run: |
+          cd "$APP/android"
+          chmod +x gradlew
+          echo "$KS" | base64 -d > /tmp/release.keystore
+          ./gradlew assembleRelease \
+            -Pandroid.injected.signing.store.file=/tmp/release.keystore \
+            -Pandroid.injected.signing.store.password="$KS_PASS" \
+            -Pandroid.injected.signing.key.alias="$ALIAS" \
+            -Pandroid.injected.signing.key.password="$KEY_PASS"
+          cp app/build/outputs/apk/release/app-release.apk /tmp/MiniLord-Android.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MiniLord-Android
+          path: /tmp/MiniLord-Android.apk
+          if-no-files-found: error
+      - name: Buat Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "minilord-v0.1.0-build.${{ github.run_number }}" /tmp/*.apk \
+            --target "$GITHUB_SHA" \
+            --title "MiniLord 0.1.0 (build ${{ github.run_number }})" \
+            --notes "APK dibuat otomatis dari ZIP."
